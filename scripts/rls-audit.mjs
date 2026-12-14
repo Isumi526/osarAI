@@ -29,6 +29,10 @@
 //    🟠 XTENANT（--assert 失敗対象）: allowlist外で「authenticated に INSERT/UPDATE/DELETE」かつ「RLS無効」
 //        → ★ログイン済みの利用者なら誰でも、他テナントの行を書き換え・削除できる実害ライン。
 //
+//    🟠 XTENANT（同上・2026-10-14 追加）: RLS は有効だが、policy が using(true) / with check(true)
+//        （書き込み、または account_id を持つ表の読み取り）や is_admin(auth.uid()) で素通しになっている
+//        → 2026-10-13 に本番で schedule_group_shares / subcontractor_edit_logs / dev_updates を見逃した形。
+//
 //    ★なぜこの次元を足したか（2026-08-15）:
 //     この監査は長らく anon と PUBLIC しか見ておらず、authenticated を見る行が1つも無かった。
 //     その盲点の下で「RLS無効 × authenticated に書き込み権限」が本番で32表に溜まっていた
@@ -169,6 +173,32 @@ gw as (
   where table_schema = 'public' and grantee = 'authenticated'
     and privilege_type in ('INSERT','UPDATE','DELETE')
   group by table_name
+),
+-- ★素通しの policy（2026-10-14 追加）: RLS が有効でも、policy が using(true) / with check(true) や
+--  is_admin(auth.uid())（＝auth.users に居れば真）なら、ログインした他社の人がそのまま読める・書ける。
+--  2026-10-13 に本番で schedule_group_shares / subcontractor_edit_logs / dev_updates がこれだった。
+--  - 書き込み（INSERT/UPDATE/DELETE/ALL）で true … 表を問わず違反
+--  - 読み取り（SELECT）で true … account_id を持つ表（＝会社ごとのデータ）だけ違反。
+--    account_id の無い全社共通の表は、全員に見せるのが仕様のことがあるので許す（2026-10-14 時点で該当なし）
+--  - is_admin(auth.uid()) … どの操作でも違反（名前に反して「ログインしていれば真」）
+--  ※拾うのはこの決まった形だけ。auth.uid() is not null のような同じ意味の書き方や、
+--    「会社を見ていない EXISTS」（2026-10-13 の attendance_logs の INSERT）は拾えない＝これで素通しが0とは言えない
+openpol as (
+  select p.tablename,
+         string_agg(p.policyname || '(' || p.cmd || ')', ',' order by p.policyname) names
+  from pg_policies p
+  where p.schemaname = 'public'
+    and p.permissive = 'PERMISSIVE'
+    and p.roles && array['authenticated','public']::name[]
+    and (
+      (p.cmd <> 'SELECT' and (p.qual = 'true' or p.with_check = 'true'))
+      or (p.cmd in ('SELECT','ALL') and p.qual = 'true' and exists (
+            select 1 from information_schema.columns c
+            where c.table_schema = 'public' and c.table_name = p.tablename and c.column_name = 'account_id'))
+      or coalesce(p.qual, '') ilike '%is_admin(auth.uid())%'
+      or coalesce(p.with_check, '') ilike '%is_admin(auth.uid())%'
+    )
+  group by p.tablename
 )
 select coalesce(json_agg(json_build_object(
   'table', t.relname,
@@ -177,7 +207,8 @@ select coalesce(json_agg(json_build_object(
   'anon', (select privs from g where g.table_name = t.relname and g.grantee = 'anon'),
   'pub',  (select privs from g where g.table_name = t.relname and g.grantee = 'PUBLIC'),
   'auth', (select privs from g where g.table_name = t.relname and g.grantee = 'authenticated'),
-  'authWrite', (select privs from gw where gw.table_name = t.relname)
+  'authWrite', (select privs from gw where gw.table_name = t.relname),
+  'openPolicies', (select names from openpol where openpol.tablename = t.relname)
 ) order by t.relname), '[]'::json)
 from tbls t left join pol p on p.polrelid = t.oid;
 `
@@ -200,6 +231,9 @@ function classify(rows, allow, authAllow) {
     if (!r.rls && r.authWrite) {
       authLevel = 'xtenant'
       authReason = `authenticated:${r.authWrite} × RLS無効（ログイン中の他テナント利用者が書換・削除できる）`
+    } else if (r.rls && r.openPolicies) {
+      authLevel = 'xtenant'
+      authReason = `素通しの policy: ${r.openPolicies}（RLS有効でも、ログイン中の他テナント利用者が読める・書ける）`
     }
     if (authAllowed && authLevel !== 'ok') {
       authReason = `allowlist許容: ${authAllow.get(r.table).reason || ''}`.trim()
