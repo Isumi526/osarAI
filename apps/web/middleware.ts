@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { updateSession } from './lib/supabase/middleware';
+import { isSubscriptionUsable, SUBSCRIPTION_ACCESS_COLUMNS } from '@osarai/shared';
 
 const REF_COOKIE = 'osarai_ref';
 const CODE_COOKIE = 'osarai_code';
-const ACTIVE_STATUSES = new Set(['trialing', 'active']);
 // past_due(自動課金失敗・支払い方法更新待ち)は「未契約」と区別する。実際の機能制限は
-// モバイルアプリ側のentitlement(isSubscriptionActive・変更なし)が別途担うため、この
+// モバイルアプリ側のentitlement(isSubscriptionUsable)が別途担うため、この
 // Web側ゲートではpast_dueを/subscribeへ弾かず/dashboard・/billing等へ通す
 // (「プランを選んでください」ではなく/billingの再決済導線へ自然に辿り着けるようにする)。
 const BILLING_ISSUE_STATUSES = new Set(['past_due']);
@@ -48,11 +48,11 @@ export async function middleware(request: NextRequest) {
       if (profile?.role !== 'agency') {
         const { data: sub } = await supabase
           .from('subscriptions')
-          .select('status')
+          .select(SUBSCRIPTION_ACCESS_COLUMNS)
           .eq('user_id', user.id)
-          .maybeSingle<{ status: string | null }>();
+          .maybeSingle<{ status: string | null; trial_end: string | null; stripe_subscription_id: string | null }>();
         const status = sub?.status ?? '';
-        if (!sub || (!ACTIVE_STATUSES.has(status) && !BILLING_ISSUE_STATUSES.has(status))) {
+        if (!sub || (!isSubscriptionUsable(sub) && !BILLING_ISSUE_STATUSES.has(status))) {
           return NextResponse.redirect(new URL('/subscribe', request.url));
         }
       }

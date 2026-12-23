@@ -3,6 +3,7 @@
 // なるため、両方に同じ内容を出す。呼び出し側は service_role のクライアントを渡す（システムジョブ）。
 import { sendPush } from '@/lib/push-fcm';
 import type { SB } from '@/lib/customer-context';
+import { isSubscriptionUsable, SUBSCRIPTION_ACCESS_COLUMNS } from '@osarai/shared';
 
 export interface NotifyInput {
   userId: string;
@@ -32,10 +33,13 @@ export async function notifyUser(db: SB, n: NotifyInput): Promise<{ inApp: boole
   return { inApp: !error, pushSent: push.sent, pushConfigured: push.configured };
 }
 
-/** 契約中（trialing/active）のユーザーと、その所属組織。 */
+/** 契約中（trialing/active・試用の終わりを過ぎた Stripe 契約なしの試用中は除く）のユーザーと、その所属組織。 */
 export async function activeUsers(db: SB): Promise<{ userId: string; orgId: string }[]> {
-  const { data: subs } = await db.from('subscriptions').select('user_id').in('status', ['trialing', 'active']);
-  const ids = (subs ?? []).map((s) => s.user_id);
+  const { data: subs } = await db
+    .from('subscriptions')
+    .select(`user_id, ${SUBSCRIPTION_ACCESS_COLUMNS}`)
+    .in('status', ['trialing', 'active']);
+  const ids = (subs ?? []).filter((s) => isSubscriptionUsable(s)).map((s) => s.user_id);
   if (ids.length === 0) return [];
   const { data: profiles } = await db.from('profiles').select('id, org_id').in('id', ids);
   return (profiles ?? []).map((p) => ({ userId: p.id, orgId: p.org_id }));

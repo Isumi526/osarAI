@@ -1,7 +1,7 @@
 // プラン選択 → Stripe Checkout（§11）。サインアップ後にここへ来る。
 // チャネル割引は ?code=<チャネルコード> のように埋め込まれたコードを引き継ぐ。
 import { redirect } from 'next/navigation';
-import { isSubscriptionActive, channelDef } from '@osarai/shared';
+import { isSubscriptionUsable, channelDef, SUBSCRIPTION_ACCESS_COLUMNS } from '@osarai/shared';
 import { createServerSupabase } from '@/lib/supabase/server';
 import { getStripe } from '@/lib/stripe';
 import { PlanPicker } from './PlanPicker';
@@ -37,10 +37,11 @@ export default async function SubscribePage({
   // past_dueはactive扱いにならないため従来どおりここへ来られる（再決済導線は/billing）。
   const { data: sub } = await supabase
     .from('subscriptions')
-    .select('status')
+    .select(SUBSCRIPTION_ACCESS_COLUMNS)
     .eq('user_id', user.id)
-    .maybeSingle<{ status: string | null }>();
-  if (isSubscriptionActive(sub?.status ?? null)) redirect('/billing');
+    .maybeSingle<{ status: string | null; trial_end: string | null; stripe_subscription_id: string | null }>();
+  // 試用の終わりを過ぎた Stripe の契約の無い「試用中」は使えないので、ここでプランを選び直せる。
+  if (isSubscriptionUsable(sub)) redirect('/billing');
 
   const amountOff = code ? await resolveAmountOff(code) : null;
   // 割引なしの「流入元の記録だけ」のチャネルコード（例: ?code=LL）。

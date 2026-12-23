@@ -5,6 +5,7 @@
 // 無駄なinsert試行を避けるためここでも確認する。
 import { NextResponse } from 'next/server';
 import { authedFromRequest } from '@/lib/api-auth';
+import { isSubscriptionUsable, SUBSCRIPTION_ACCESS_COLUMNS } from '@osarai/shared';
 
 export async function GET(req: Request) {
   const ctx = await authedFromRequest(req);
@@ -24,8 +25,8 @@ export async function POST(req: Request) {
 
   const { data: profile } = await supabase.from('profiles').select('org_id').eq('id', user.id).maybeSingle();
   if (!profile) return NextResponse.json({ error: 'profile not found' }, { status: 400 });
-  const { data: sub } = await supabase.from('subscriptions').select('plan, status').eq('user_id', user.id).maybeSingle();
-  const isActiveLeader = sub?.plan === 'leader' && (sub.status === 'trialing' || sub.status === 'active');
+  const { data: sub } = await supabase.from('subscriptions').select(`plan, ${SUBSCRIPTION_ACCESS_COLUMNS}`).eq('user_id', user.id).maybeSingle();
+  const isActiveLeader = sub?.plan === 'leader' && isSubscriptionUsable(sub);
   if (!isActiveLeader) return NextResponse.json({ error: 'active leader plan only' }, { status: 403 });
 
   const body = (await req.json()) as { name?: string; price?: string; appeal?: string; target?: string };
