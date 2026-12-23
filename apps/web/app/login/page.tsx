@@ -6,6 +6,7 @@ import { createBrowserSupabase } from '@/lib/supabase/browser';
 import { Spinner } from '@/components/Spinner';
 import { toJaAuthError } from '@/lib/auth-errors';
 import { PasswordInput } from '@/components/PasswordInput';
+import { isSubscriptionUsable, SUBSCRIPTION_ACCESS_COLUMNS } from '@osarai/shared';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -40,10 +41,10 @@ export default function LoginPage() {
     // セッション引き継ぎ(URLフラグメント経由・サーバーに送られない)で自動ログイン状態にして遷移する。
     const { data: sub } = await supabase
       .from('subscriptions')
-      .select('status')
+      .select(SUBSCRIPTION_ACCESS_COLUMNS)
       .eq('user_id', data.user!.id)
-      .maybeSingle<{ status: string | null }>();
-    const isActive = sub?.status === 'trialing' || sub?.status === 'active';
+      .maybeSingle<{ status: string | null; trial_end: string | null; stripe_subscription_id: string | null }>();
+    const isActive = isSubscriptionUsable(sub);
     // past_due(自動課金失敗・支払い方法更新待ち)は「未契約」と区別し、/subscribeの
     // 「プランを選んでください」ではなく/dashboard経由で再決済導線(/billing)へ誘導する。
     if (sub?.status === 'past_due') {

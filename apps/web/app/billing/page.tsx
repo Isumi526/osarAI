@@ -1,7 +1,7 @@
 // 課金状況の確認＋再決済導線（A3対策）。§16「未契約/解約は機能制限」の自己解決先。
 import { redirect } from 'next/navigation';
 import { createServerSupabase } from '@/lib/supabase/server';
-import { planDef } from '@osarai/shared';
+import { planDef, isSubscriptionUsable } from '@osarai/shared';
 import { BillingPortalButton } from './BillingPortalButton';
 
 export const dynamic = 'force-dynamic';
@@ -25,12 +25,13 @@ export default async function BillingPage() {
 
   const { data: sub } = await supabase
     .from('subscriptions')
-    .select('plan, status, stripe_customer_id, current_period_end, trial_end')
+    .select('plan, status, stripe_customer_id, stripe_subscription_id, current_period_end, trial_end')
     .eq('user_id', user.id)
     .maybeSingle<{
       plan: string | null;
       status: string | null;
       stripe_customer_id: string | null;
+      stripe_subscription_id: string | null;
       current_period_end: string | null;
       trial_end: string | null;
     }>();
@@ -38,6 +39,8 @@ export default async function BillingPage() {
   const status = sub?.status ?? null;
   const def = planDef(sub?.plan ?? null);
   const needsAttention = status === 'past_due' || status === 'unpaid' || status === 'incomplete_expired';
+  // Stripe の契約の無い「試用中」で、試用の終わりを過ぎたもの（使えない・プランを選び直す）。
+  const trialExpired = status === 'trialing' && !isSubscriptionUsable(sub);
 
   return (
     <main style={{ maxWidth: 560, margin: '0 auto', padding: '48px 24px' }}>
@@ -48,7 +51,7 @@ export default async function BillingPage() {
         <>
           <p>
             プラン: {def?.name ?? sub.plan ?? '不明'} ／ 状態:{' '}
-            {status ? (STATUS_LABEL[status] ?? status) : '不明'}
+            {trialExpired ? 'トライアル終了' : status ? (STATUS_LABEL[status] ?? status) : '不明'}
           </p>
           {needsAttention && (
             <div style={{ background: '#fdecea', border: '1px solid #f5c6c0', borderRadius: 8, padding: 16, margin: '16px 0' }}>
@@ -57,7 +60,12 @@ export default async function BillingPage() {
               </p>
             </div>
           )}
-          {status === 'trialing' && sub.trial_end && (
+          {trialExpired && (
+            <p>
+              トライアル期間が終わりました。引き続き使うには<a href="/subscribe">プランを選んでください</a>。
+            </p>
+          )}
+          {status === 'trialing' && !trialExpired && sub.trial_end && (
             <p style={{ color: 'var(--color-text-muted)', fontSize: 14 }}>
               トライアル期間中（{new Date(sub.trial_end).toLocaleDateString('ja-JP')}まで）にキャンセルすれば料金はかかりません。
             </p>

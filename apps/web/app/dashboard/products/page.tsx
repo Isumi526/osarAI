@@ -6,6 +6,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createServerSupabase } from '@/lib/supabase/server';
+import { isSubscriptionUsable, SUBSCRIPTION_ACCESS_COLUMNS } from '@osarai/shared';
 import { AgencyProductsManager } from './AgencyProductsManager';
 
 export const dynamic = 'force-dynamic';
@@ -19,10 +20,10 @@ export default async function AgencyProductsPage() {
 
   const { data: sub } = await supabase
     .from('subscriptions')
-    .select('plan, status')
+    .select(`plan, ${SUBSCRIPTION_ACCESS_COLUMNS}`)
     .eq('user_id', user.id)
-    .maybeSingle<{ plan: string | null; status: string | null }>();
-  const isActiveLeader = sub?.plan === 'leader' && (sub.status === 'trialing' || sub.status === 'active');
+    .maybeSingle<{ plan: string | null; status: string | null; trial_end: string | null; stripe_subscription_id: string | null }>();
+  const isActiveLeader = sub?.plan === 'leader' && isSubscriptionUsable(sub);
 
   if (!isActiveLeader) {
     return (
