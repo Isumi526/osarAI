@@ -2,7 +2,7 @@
 // クライアントのゲートは体験用。実際のアクセス制限はここ（API）で担保する。
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@osarai/shared/database.types';
-import { isSubscriptionActive, planDef, type PlanDef } from '@osarai/shared';
+import { isSubscriptionUsable, planDef, SUBSCRIPTION_ACCESS_COLUMNS, type PlanDef } from '@osarai/shared';
 
 export interface Entitlement {
   active: boolean;
@@ -17,10 +17,10 @@ export async function getEntitlement(
 ): Promise<Entitlement> {
   const { data } = await supabase
     .from('subscriptions')
-    .select('status, plan')
+    .select(`${SUBSCRIPTION_ACCESS_COLUMNS}, plan`)
     .eq('user_id', userId)
     .maybeSingle();
   const status = data?.status ?? null;
   const plan = data?.plan ?? null;
-  return { active: isSubscriptionActive(status), status, plan, def: planDef(plan) };
+  return { active: isSubscriptionUsable(data), status, plan, def: planDef(plan) };
 }

@@ -78,6 +78,37 @@ export function isSubscriptionActive(status: string | null | undefined): boolean
   return !!status && (ACTIVE_SUB_STATUSES as readonly string[]).includes(status);
 }
 
+/** 機能を使えるかの判定に要る subscriptions の列。 */
+export interface SubscriptionAccessRow {
+  status: string | null;
+  trial_end?: string | null;
+  stripe_subscription_id?: string | null;
+}
+
+/**
+ * 契約の行から、機能を使えるかを判定する（状態だけでなく試用の終わりも見る）。
+ *
+ * Stripe の契約が無い「試用中」は、Stripe からの通知で状態が変わらないため、
+ * 試用の終わり(trial_end)を過ぎたら使えないものとして扱う（2026-12-23）。
+ * Stripe の契約がある行は Stripe の状態を正とする（試用の終わりの直後は通知が
+ * 数分遅れて届くので、ここで先に止めない）。trial_end が無い行は日付で判定できないので
+ * 状態だけで判定する（招待された member の active など）。
+ */
+export function isSubscriptionUsable(
+  sub: SubscriptionAccessRow | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!sub || !isSubscriptionActive(sub.status)) return false;
+  if (sub.status === 'trialing' && !sub.stripe_subscription_id && sub.trial_end) {
+    const end = Date.parse(sub.trial_end);
+    if (!Number.isNaN(end) && end <= now.getTime()) return false;
+  }
+  return true;
+}
+
+/** isSubscriptionUsable が読む列（select にそのまま渡す）。 */
+export const SUBSCRIPTION_ACCESS_COLUMNS = 'status, trial_end, stripe_subscription_id';
+
 /** plan 文字列（DBは自由文字列）から PlanDef を引く。不明なら null。 */
 export function planDef(plan: string | null | undefined): PlanDef | null {
   if (plan && plan in PLANS) return PLANS[plan as PlanId];
